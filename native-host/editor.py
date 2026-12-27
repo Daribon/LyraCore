@@ -81,6 +81,19 @@ def run_phase(meld, env, phase):
     return passed
 
 
+def run_session(host, meld, env, client):
+    """A shared session: the guests' edits reach the Realm in the host's saves, with the Operator's token."""
+    subprocess.run(['go', 'run', './cmd/meld-realm-fixture', str(client)], cwd=meld, env=env, check=True)
+    stranger = json.loads(host.request('/v1/identity', b'', 'POST'))['token']
+    env = dict(env, MELD_WOW_PATH=str(client), LYRA_STRANGER_TOKEN=stranger, CGO_ENABLED='0')
+    command = ['go', 'test', '-tags', 'server', '-v', '-count=1', '-run', '^TestLyraSessionLive$', '.']
+    result = subprocess.run(command, cwd=meld, env=env, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, flush=True)
+    result.check_returncode()
+    if '--- PASS: TestLyraSessionLive' not in result.stdout:
+        raise RuntimeError('the shared session test did not run')
+
+
 def run_browser(host, meld, env, run, shots):
     """Drive the packaged editor and verify the writes from outside the browser."""
     shots.mkdir(parents=True, exist_ok=True)
@@ -186,6 +199,7 @@ def main():
                    LYRA_STATE=str(run / 'edits.json'), MELD_LYRACORE_WORLD_SOURCE=str(source),
                    MELD_LYRACORE_SPELL_COMPILER=str(ROOT / 'native-host/editor-spells.py'),
                    MELD_LYRACORE_IMPORTER=str(args.importer.resolve()))
+        run_session(host, args.meld, env, run / 'session-client')
         written = run_phase(args.meld, env, 'write')
         host.restart()
         read = run_phase(args.meld, env, 'read')
